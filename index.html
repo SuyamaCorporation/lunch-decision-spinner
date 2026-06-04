@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ランチ決定ルーレット</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  #wheel-canvas { display: block; margin: 0 auto; }
+  .spin-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  @keyframes pulse-result { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+  .result-pulse { animation: pulse-result 0.5s ease-in-out 3; }
+</style>
+</head>
+<body class="bg-orange-50 min-h-screen">
+<div id="app" class="max-w-lg mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center text-orange-600 mb-1">🍱 ランチ決定ルーレット</h1>
+  <p class="text-center text-gray-500 text-sm mb-4">今日のランチを運命に委ねよう</p>
+
+  <!-- ホイール -->
+  <div class="bg-white rounded-2xl shadow-md p-4 mb-4">
+    <canvas id="wheel-canvas" width="300" height="300"></canvas>
+    <div class="mt-3 text-center">
+      <button id="spin-btn" onclick="spin()" class="spin-btn bg-orange-500 hover:bg-orange-600 text-white font-bold px-8 py-3 rounded-full text-lg shadow-md transition">
+        🎰 回す！
+      </button>
+    </div>
+    <div id="result-display" class="mt-3 text-center min-h-8"></div>
+  </div>
+
+  <!-- タブ -->
+  <div class="flex gap-2 mb-3 border-b border-gray-200">
+    <button onclick="showTab('options')" id="tab-options" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-orange-500 text-orange-600">選択肢</button>
+    <button onclick="showTab('history')" id="tab-history" class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700">履歴（<span id="hist-count">0</span>件）</button>
+  </div>
+
+  <!-- 選択肢 -->
+  <div id="tab-options-content">
+    <div class="bg-white rounded-xl shadow-sm p-3 mb-3">
+      <div class="flex gap-2 mb-3">
+        <input id="option-input" type="text" maxlength="20" placeholder="例: 和食" class="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
+        <button onclick="addOption()" class="bg-orange-500 text-white px-4 py-2 rounded-lg text-sm hover:bg-orange-600">追加</button>
+      </div>
+      <div id="option-list" class="space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- 履歴 -->
+  <div id="tab-history-content" class="hidden">
+    <div class="bg-white rounded-xl shadow-sm p-3">
+      <div id="history-list" class="space-y-2"></div>
+      <button onclick="clearHistory()" class="mt-2 text-xs text-red-400 hover:text-red-600">履歴をクリア</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'app-factory-lunch-decision-spinner-v1';
+const DEFAULT_OPTIONS = [
+  { id: '1', name: '和食', enabled: true },
+  { id: '2', name: '中華', enabled: true },
+  { id: '3', name: '弁当', enabled: true },
+  { id: '4', name: 'カフェ', enabled: true },
+  { id: '5', name: 'イタリアン', enabled: true },
+  { id: '6', name: 'ラーメン', enabled: true },
+];
+
+const PALETTE = ['#f97316','#fb923c','#fdba74','#fbbf24','#a78bfa','#818cf8','#34d399','#4ade80','#60a5fa','#f472b6','#e879f9','#38bdf8'];
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || null; } catch { return null; }
+}
+function save(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+
+let state = load() || { options: DEFAULT_OPTIONS, history: [] };
+let spinning = false;
+let currentAngle = 0;
+let animFrame = null;
+
+function getEnabled() { return state.options.filter(o => o.enabled); }
+
+function drawWheel(rotationAngle) {
+  const canvas = document.getElementById('wheel-canvas');
+  const ctx = canvas.getContext('2d');
+  const cx = 150, cy = 150, r = 130;
+  const opts = getEnabled();
+  ctx.clearRect(0, 0, 300, 300);
+
+  if (!opts.length) {
+    ctx.fillStyle = '#e5e7eb';
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6b7280';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('選択肢を追加してください', cx, cy);
+    return;
+  }
+
+  const slice = (Math.PI * 2) / opts.length;
+  opts.forEach((opt, i) => {
+    const start = rotationAngle + i * slice;
+    const end = start + slice;
+    // Sector
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, start, end);
+    ctx.closePath();
+    ctx.fillStyle = PALETTE[i % PALETTE.length];
+    ctx.fill();
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Text
+    const mid = start + slice / 2;
+    const tx = cx + (r * 0.65) * Math.cos(mid);
+    const ty = cy + (r * 0.65) * Math.sin(mid);
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.rotate(mid + Math.PI / 2);
+    ctx.fillStyle = 'white';
+    ctx.font = `bold ${opts.length > 8 ? 10 : 13}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.shadowColor = 'rgba(0,0,0,0.3)';
+    ctx.shadowBlur = 2;
+    const text = opt.name.length > 6 ? opt.name.slice(0, 5) + '…' : opt.name;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  });
+
+  // Center circle
+  ctx.beginPath();
+  ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+  ctx.fillStyle = 'white';
+  ctx.fill();
+  ctx.strokeStyle = '#d1d5db';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Pointer (top)
+  ctx.beginPath();
+  ctx.moveTo(cx - 12, cy - r - 8);
+  ctx.lineTo(cx + 12, cy - r - 8);
+  ctx.lineTo(cx, cy - r + 16);
+  ctx.closePath();
+  ctx.fillStyle = '#1f2937';
+  ctx.fill();
+}
+
+function getResultAtAngle(angle) {
+  const opts = getEnabled();
+  if (!opts.length) return null;
+  const slice = (Math.PI * 2) / opts.length;
+  // Pointer is at top (-PI/2 = 3/2 PI from 0). Normalize angle relative to top.
+  const normalized = (((-Math.PI / 2 - angle) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const idx = Math.floor(normalized / slice) % opts.length;
+  return opts[idx];
+}
+
+function spin() {
+  const opts = getEnabled();
+  if (!opts.length) { alert('有効な選択肢がありません'); return; }
+  if (spinning) return;
+  spinning = true;
+  document.getElementById('spin-btn').disabled = true;
+  document.getElementById('result-display').innerHTML = '';
+
+  const totalRotation = Math.PI * 2 * (8 + Math.random() * 6); // 8〜14 revolutions
+  const duration = 3000 + Math.random() * 1500;
+  const startAngle = currentAngle;
+  const startTime = performance.now();
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 4); }
+
+  function frame(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    const easedProgress = easeOut(progress);
+    currentAngle = startAngle + totalRotation * easedProgress;
+    drawWheel(currentAngle);
+
+    if (progress < 1) {
+      animFrame = requestAnimationFrame(frame);
+    } else {
+      spinning = false;
+      document.getElementById('spin-btn').disabled = false;
+      const result = getResultAtAngle(currentAngle);
+      if (result) {
+        const display = document.getElementById('result-display');
+        display.innerHTML = `<div class="text-xl font-bold text-orange-600 result-pulse">🎉 ${escHtml(result.name)}</div><div class="text-xs text-gray-500 mt-1">今日のランチはコレ！</div>`;
+        // 履歴追加
+        state.history.unshift({ name: result.name, at: new Date().toLocaleString('ja-JP') });
+        if (state.history.length > 30) state.history = state.history.slice(0, 30);
+        document.getElementById('hist-count').textContent = state.history.length;
+        save(state);
+        if (document.getElementById('tab-history-content').classList.contains('hidden') === false) renderHistory();
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+function addOption() {
+  const input = document.getElementById('option-input');
+  const name = input.value.trim();
+  if (!name) return;
+  if (state.options.find(o => o.name === name)) { alert('同名の選択肢が存在します'); return; }
+  state.options.push({ id: Date.now().toString(), name, enabled: true });
+  input.value = '';
+  save(state);
+  renderOptions();
+  drawWheel(currentAngle);
+}
+
+function toggleOption(id) {
+  const opt = state.options.find(o => o.id === id);
+  if (opt) { opt.enabled = !opt.enabled; save(state); renderOptions(); drawWheel(currentAngle); }
+}
+
+function removeOption(id) {
+  state.options = state.options.filter(o => o.id !== id);
+  save(state);
+  renderOptions();
+  drawWheel(currentAngle);
+}
+
+function renderOptions() {
+  const container = document.getElementById('option-list');
+  container.innerHTML = state.options.map((opt, i) => `
+    <div class="flex items-center gap-2 text-sm">
+      <div class="w-3 h-3 rounded-sm flex-shrink-0" style="background:${PALETTE[i%PALETTE.length]}"></div>
+      <button onclick="toggleOption('${opt.id}')" class="flex-1 text-left flex items-center gap-2 py-1">
+        <span class="w-4 h-4 rounded border-2 flex items-center justify-center text-xs flex-shrink-0 ${opt.enabled ? 'bg-orange-500 border-orange-500 text-white' : 'border-gray-300'}">${opt.enabled ? '✓' : ''}</span>
+        <span class="${opt.enabled ? 'text-gray-800' : 'text-gray-400 line-through'}">${escHtml(opt.name)}</span>
+      </button>
+      <button onclick="removeOption('${opt.id}')" class="text-red-300 hover:text-red-500 text-xs px-1">削除</button>
+    </div>
+  `).join('') || '<p class="text-gray-400 text-sm">選択肢なし</p>';
+}
+
+function renderHistory() {
+  const container = document.getElementById('history-list');
+  if (!state.history.length) {
+    container.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">まだ抽選していません</p>';
+    return;
+  }
+  container.innerHTML = state.history.map(h => `
+    <div class="flex items-center justify-between text-sm py-1 border-b border-gray-50">
+      <span class="font-medium text-orange-600">🍴 ${escHtml(h.name)}</span>
+      <span class="text-xs text-gray-400">${escHtml(h.at)}</span>
+    </div>
+  `).join('');
+}
+
+function clearHistory() {
+  if (!confirm('履歴をすべて削除しますか？')) return;
+  state.history = [];
+  save(state);
+  document.getElementById('hist-count').textContent = 0;
+  renderHistory();
+}
+
+function showTab(tab) {
+  ['options','history'].forEach(t => {
+    document.getElementById(`tab-${t}-content`).classList.toggle('hidden', t !== tab);
+    const btn = document.getElementById(`tab-${t}`);
+    if (t === tab) { btn.classList.add('border-orange-500','text-orange-600'); btn.classList.remove('border-transparent','text-gray-500'); }
+    else { btn.classList.remove('border-orange-500','text-orange-600'); btn.classList.add('border-transparent','text-gray-500'); }
+  });
+  if (tab === 'history') renderHistory();
+}
+
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+document.getElementById('option-input').addEventListener('keydown', e => { if (e.key === 'Enter') addOption(); });
+document.getElementById('hist-count').textContent = state.history.length;
+renderOptions();
+drawWheel(0);
+</script>
+</body>
+</html>
